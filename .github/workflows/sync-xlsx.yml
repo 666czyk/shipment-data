@@ -12,6 +12,10 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
+      # 必须先检出仓库，否则工作目录不是 git 仓库，git add/commit/push 会失败
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
       - name: 下载最新表格
         run: |
           set -e
