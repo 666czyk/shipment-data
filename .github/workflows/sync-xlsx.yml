@@ -1,0 +1,39 @@
+name: 自动同步发货计划表
+
+# 每天北京时间 08:00 / 13:00 / 18:00 自动把 OneDrive 在线表格
+# 经 Cloudflare 中转拉取到本仓库，供云端看板脚本从 GitHub raw 直连下载。
+# UTC = 北京时间 - 8，故 cron 为 00:00 / 05:00 / 10:00。
+on:
+  schedule:
+    - cron: '0 0,5,10 * * *'
+  workflow_dispatch:  # 允许在 Actions 页面手动点“Run workflow”
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载最新表格
+        run: |
+          set -e
+          URL="https://od-relay.666czyk.workers.dev/"
+          echo "下载源: $URL"
+          curl -fSL --retry 3 --retry-delay 5 -o "2026发货计划表.xlsx" "$URL"
+          echo "下载完成，校验文件头:"
+          head -c 4 "2026发货计划表.xlsx" | od -An -c
+          # xlsx 是 zip，必须以 PK 开头
+          if [ "$(head -c 2 '2026发货计划表.xlsx')" != "PK" ]; then
+            echo "错误：下载内容不是 xlsx"; exit 1
+          fi
+          ls -la "2026发货计划表.xlsx"
+
+      - name: 提交到仓库
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "2026发货计划表.xlsx"
+          if git diff --cached --quiet; then
+            echo "表格无变化，跳过提交"
+          else
+            git commit -m "chore: 自动同步发货计划表 $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git push
+          fi
