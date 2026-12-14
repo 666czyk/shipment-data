@@ -5,7 +5,7 @@ name: 自动同步发货计划表
 # UTC = 北京时间 - 8，故 cron 为 00:00 / 05:00 / 10:00。
 on:
   schedule:
-    - cron: '0 0,5,10 * * *'
+    - cron: '40 23,4,9 * * *'
   workflow_dispatch:  # 允许在 Actions 页面手动点“Run workflow”
 
 jobs:
@@ -19,7 +19,7 @@ jobs:
       - name: 下载最新表格
         run: |
           set -e
-          URL="https://od-relay.666czyk.workers.dev/"
+          URL="https://od-relay.666czyk.workers.dev/?refresh=1"
           echo "下载源: $URL"
           curl -fSL --retry 3 --retry-delay 5 -o "2026发货计划表.xlsx" "$URL"
           echo "下载完成，校验文件头:"
