@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026年12月发货库存与线路天气预警看板</title>
+<style>
+  :root{
+    --bg:#f3f5f9; --card:#ffffff; --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb;
+    --blue:#2563eb; --blue-soft:#eff6ff; --red:#dc2626; --red-soft:#fef2f2;
+    --amber:#d97706; --amber-soft:#fffbeb; --green:#059669; --green-soft:#ecfdf5;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.5}
+  .wrap{max-width:1240px;margin:0 auto;padding:28px 24px 56px}
+  header.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:18px}
+  h1{margin:0;font-size:26px;letter-spacing:.5px}
+  .sub{color:var(--muted);margin-top:6px;font-size:13px}
+  .tags{display:flex;gap:8px;flex-wrap:wrap}
+  .tag{background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 12px;color:var(--muted);font-size:12px}
+  .banner{display:flex;align-items:center;gap:14px;background:linear-gradient(90deg,#7f1d1d,#b91c1c);color:#fff;border-radius:14px;padding:15px 20px;margin-bottom:18px;box-shadow:0 6px 18px rgba(153,27,27,.18)}
+  .pulse{width:10px;height:10px;border-radius:50%;background:#fff;box-shadow:0 0 0 0 rgba(255,255,255,.7);animation:p 1.8s infinite;flex:none}
+  @keyframes p{70%{box-shadow:0 0 0 10px rgba(255,255,255,0)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
+  .banner b{font-size:15px}
+  .banner span{opacity:.9;font-size:13px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-bottom:18px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;box-shadow:0 2px 8px rgba(15,23,42,.04)}
+  .kpi .lab{color:var(--muted);font-size:12px}
+  .kpi .val{font-size:25px;font-weight:700;margin-top:5px;letter-spacing:.3px}
+  .kpi .foot{font-size:11px;color:var(--muted);margin-top:4px}
+  .kpi.red .val{color:var(--red)} .kpi.amber .val{color:var(--amber)} .kpi.blue .val{color:var(--blue)} .kpi.green .val{color:var(--green)}
+  .today-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+  .today-grid .kpi{padding:14px 16px}
+  .today-grid .val{font-size:22px}
+  .today-grid small{font-size:12px;color:var(--muted);font-weight:500}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:18px;box-shadow:0 2px 8px rgba(15,23,42,.04)}
+  .panel h2{margin:0 0 4px;font-size:17px}
+  .panel .hint{color:var(--muted);font-size:12px;margin:0 0 14px}
+  svg.chart{width:100%;height:auto;display:block}
+  .ax{fill:#9ca3af;font-size:11px} .thr{fill:var(--red);font-size:12px;font-weight:600}
+  .dot-blue{fill:var(--blue)} .dot-red{fill:var(--red);stroke:#fff;stroke-width:1.5} .dot-amber{fill:var(--amber);stroke:#fff;stroke-width:1.5}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+  .alerts{list-style:none;padding:0;margin:0}
+  .alerts li{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-bottom:1px dashed var(--line)}
+  .alerts li:last-child{border-bottom:0}
+  .badge{flex:none;font-size:11px;font-weight:700;border-radius:6px;padding:3px 8px;white-space:nowrap}
+  .b-red{background:var(--red-soft);color:var(--red)} .b-amber{background:var(--amber-soft);color:var(--amber)}
+  .b-blue{background:var(--blue-soft);color:var(--blue)} .b-green{background:var(--green-soft);color:var(--green)}
+  .alerts .t{font-weight:600} .alerts .d{color:var(--muted);font-size:12px;margin-top:2px}
+  .weather-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .wmini{border:1px solid var(--line);border-radius:10px;padding:11px 12px;background:#fff}
+  .wmini .name{font-weight:700} .wmini .cnt{font-size:12px;color:var(--muted);margin-top:4px}
+  .bar{height:5px;border-radius:4px;background:#eef2f7;margin-top:8px;overflow:hidden}
+  .bar i{display:block;height:100%;border-radius:4px}
+  .routes{display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:14px}
+  .route{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:#fff}
+  .route.risk-high{border-left:4px solid var(--red)} .route.risk-mid{border-left:4px solid var(--amber)} .route.risk-none{border-left:4px solid var(--green)}
+  .route .rh{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .route .dest{font-size:16px;font-weight:700}
+  .path{font-size:11px;color:var(--muted);margin:7px 0 10px;line-height:1.7}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{font-size:11px;border-radius:6px;padding:4px 7px;background:#f9fafb;border:1px solid var(--line);color:#374151}
+  .chip.hi{background:var(--red-soft);border-color:#fecaca;color:var(--red)}
+  .chip.mi{background:var(--amber-soft);border-color:#fde68a;color:var(--amber)}
+  .empty{color:var(--green);font-size:12px}
+  .detail-btn{border:1px solid var(--line);background:#f8fafc;border-radius:7px;padding:4px 9px;font-size:11px;cursor:pointer;color:var(--blue)}
+  .detail-btn:hover{background:var(--blue-soft)}
+  .details{display:none;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+  .details.open{display:block}
+  .eta-line{font-size:11.5px;color:#374151;background:#f8fafc;border-radius:7px;padding:6px 8px;margin-top:8px}
+  .eta-line b{color:var(--blue)}
+  .mini-summary{font-size:12px;color:var(--muted);margin-top:6px}
+  .keydetail{display:none}
+  .keydetail.open{display:table-row}
+  .keydetail td{background:#f8fafc;color:#374151;font-size:11.5px}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600;background:#f8fafc;position:sticky;top:0}
+  tr:hover td{background:#fafcff}
+  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .low td{background:#fff7f7} .watch td{background:#fffdf5}
+  /* 时间进度区分：今天高亮、未来淡化 */
+  #detail tbody tr.phase-today td{background:#eff6ff;font-weight:600;box-shadow:inset 3px 0 0 var(--blue)}
+  #detail tbody tr.phase-today td:first-child{color:var(--blue)}
+  #detail tbody tr.phase-future td{color:#9ca3af}
+  #detail tbody tr.phase-past td{color:#4b5563}
+  .today-tag{display:inline-block;font-size:10px;font-weight:700;color:#fff;background:var(--blue);border-radius:5px;padding:1px 6px;margin-left:5px;vertical-align:middle}
+  .legend{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);white-space:nowrap}
+  .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:middle}
+  .legend .lg-today{background:#eff6ff;border-left:3px solid var(--blue)}
+  .legend .lg-past{background:#f3f4f6;border:1px solid var(--line)}
+  .legend .lg-future{background:#fff;border:1px dashed #cbd5e1}
+  .filters{display:flex;gap:8px;margin-bottom:12px}
+  .filters button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer;color:#374151}
+  .filters button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+  .scroll{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+  /* 发货追踪 */
+  .ship-abnormal td{background:#fff7f7}
+  .ship-abnormal .arrive{color:var(--red);font-weight:700}
+  .dest-tag{display:inline-block;font-size:11px;font-weight:600;border-radius:6px;padding:2px 7px;background:var(--blue-soft);color:var(--blue)}
+  .dest-tag.logi{background:#f3f4f6;color:var(--muted)}
+  .risk-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:middle}
+  .r-high{background:var(--red)} .r-mid{background:var(--amber)} .r-low{background:var(--blue)} .r-none{background:var(--green)}
+  .ship-note{font-size:11px;color:var(--muted)}
+  /* 明细默认折叠：正常行隐藏 */
+  #detail tbody tr.row-normal{display:none}
+  #detail.showall tbody tr.row-normal{display:''}
+  .fold-tip{font-size:11px;color:var(--muted);margin-left:auto}
+  footer{color:var(--muted);font-size:11.5px;line-height:1.8;padding:4px 2px}
+  .kv{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>12月发货库存与线路天气预警看板</h1>
+      <div class="sub">仅展示 2026 年 12 月数据 · 数据源：2026发货计划表.xlsx（12月 sheet）· 天气：Open-Meteo 逐日预报</div>
+    </div>
+    <div class="tags">
+      <span class="tag">数据周期 12.01 – 12.31</span>
+      <span class="tag">起点：乌斯太</span>
+      <span class="tag" id="tagReread">数据重读：—</span>
+    </div>
+  </header>
+
+  <div class="banner">
+    <span class="pulse"></span>
+    <div>
+      <b id="bannerTitle">综合预警：—</b><br>
+      <span id="bannerText">—</span>
+    </div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi blue"><div class="lab">期初库存（11月结转）</div><div class="val" id="kOpen">—</div><div class="foot">12月 sheet 第4行</div></div>
+    <div class="kpi green"><div class="lab">月末预计库存</div><div class="val" id="kClose">—</div><div class="foot" id="kCloseFoot">—</div></div>
+    <div class="kpi"><div class="lab">计划发货合计</div><div class="val" id="kShip">—</div><div class="foot" id="kShipFoot">—</div></div>
+    <div class="kpi red"><div class="lab">库存低于 60 吨</div><div class="val" id="kLow">—</div><div class="foot" id="kLowFoot">—</div></div>
+    <div class="kpi amber"><div class="lab">沿线有雨雪</div><div class="val" id="kWx">—</div><div class="foot" id="kWxFoot">—</div></div>
+  </div>
+
+  <section class="panel">
+    <h2 id="snapTitle">今日库存快照</h2>
+    <p class="hint">当日库存取表中「昨天」的库存，今日结余库存取表中「当天」的库存；<b>当日可发库存 = 当日库存 − 占库不可发</b>。原表真实库存整月为空，均按预计库存计算。</p>
+    <div class="today-grid">
+      <div class="kpi blue"><div class="lab">当日库存（昨日结余）</div><div class="val" id="tOpen">—</div><div class="foot" id="tOpenFoot">12.11 预计库存</div></div>
+      <div class="kpi" id="tAvailCard"><div class="lab">当日可发库存</div><div class="val" id="tAvail">—</div><div class="foot" id="tAvailFoot">当日库存 − 占库不可发</div></div>
+      <div class="kpi green"><div class="lab">今日计划发货</div><div class="val" id="tShip">—</div><div class="foot" id="tShipFoot">—</div></div>
+      <div class="kpi" id="tCloseCard"><div class="lab">今日结余库存</div><div class="val" id="tClose">—</div><div class="foot" id="tCloseFoot">12.12 预计库存</div></div>
+      <div class="kpi amber"><div class="lab">占库不可发</div><div class="val" id="tOcc">—</div><div class="foot" id="tOccFoot">当日占库情况</div></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>发货追踪 · 客户 → 目的地 → 到达日</h2>
+    <p class="hint">按客户映射（茂源→潍坊 · 春江→淮安 · 博泽→深泽 · 金象→中卫 · 金朗→临沂）与表中发运日推算到达：中卫当天、深泽隔夜1天、其余约2天。发运至到达期间沿线有雨雪即标延误风险（红点高风险、橙点中风险），天数不变。<b>数量口径：每个客户默认 30t</b>（表内 C 列是总数），备注里写明的特殊值优先——如「赫腾8.25吨」按 8.25t、「王泽50kg」按 0.05t；非映射客户（赫腾/王泽）单列物流/其他。</p>
+    <div class="filters" style="align-items:center">
+      <button data-s="all">全部发货</button>
+      <button class="on" data-s="abnormal">仅异常 ⚠️</button>
+      <button data-s="normal">正常在途</button>
+      <span class="fold-tip" id="shipCount">—</span>
+    </div>
+    <div class="scroll"><table id="shiptab"><thead><tr><th>发运日</th><th>客户</th><th>目的地</th><th class="num">数量</th><th class="num">在途</th><th class="num">预计到达</th><th>风险</th><th>说明</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="panel">
+    <h2>预计库存趋势（吨）</h2>
+    <p class="hint">蓝色竖线标注「今天」位置，竖线左侧为已过日期（实线）、右侧为未来预测（浅底+虚线）；红色虚线为 60 吨预警线，红点为低库存日，黄点为临界日。12月「真实库存」整月为空，预警依据逐日推算的「预计库存」。</p>
+    <svg class="chart" viewBox="0 0 1000 330" role="img" aria-label="12月预计库存趋势图">__CHART__</svg>
+  </section>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>库存预警明细</h2>
+      <p class="hint">阈值：预计库存 &lt; 60 吨触发预警；60–65 吨列为临界关注。</p>
+      <ul class="alerts" id="alerts"></ul>
+    </section>
+
+    <section class="panel">
+      <h2>五条线路 · 未来10天雨雪风险</h2>
+      <p class="hint">起点乌斯太；按沿线城市的逐日降雪/降雨量判定。高风险＝沿线任一点降雪 ≥1mm；中风险＝有零星降雪或明显降雨。</p>
+      <div class="weather-summary" id="wsummary"></div>
+      <p class="hint" style="margin:14px 0 0" id="wxNote">—</p>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>大货车在途时间预测（乌斯太 → 各目的地）</h2>
+    <p class="hint">按公路里程与重载货车平均车速估算，已计入法定休息/换驾与过夜；雨雪日请在途时间再加 20%–30% 缓冲。</p>
+    <table id="etatab"><thead><tr><th>目的地</th><th class="num">公路里程</th><th class="num">重载纯驾驶</th><th class="num">含休息在途</th><th>建议发运提前量</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section class="panel">
+    <h2>线路天气预警（乌斯太 → 各目的地）</h2>
+    <p class="hint">默认只显示风险概览与在途时间；点击「查看天气明细」展开未来 10 天的逐日城市降雪/降雨量。</p>
+    <div class="routes" id="routes"></div>
+  </section>
+
+  <section class="panel">
+    <h2>关键日期沿线天气对照</h2>
+    <p class="hint">对应库存预警日与表内天气备注日；默认显示概览，点击「展开」查看各城市降雪/降雨量（毫米）。</p>
+    <table id="keytab"><thead><tr><th>日期</th><th>关联事项</th><th>天气概览</th><th>明细</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section class="panel">
+    <h2>12月每日库存与占库明细</h2>
+    <p class="hint" id="detailHint">—</p>
+    <div class="filters" style="flex-wrap:wrap;align-items:center">
+      <button class="on" data-f="abnormal">仅异常（默认）</button>
+      <button data-f="all">全部 31 天</button>
+      <button data-f="low">库存预警</button>
+      <button data-f="weather">沿线雨雪</button>
+      <button data-f="both">双预警</button>
+      <button data-f="occ">占库不可发</button>
+      <span class="legend"><i class="lg-today"></i>今天 <i class="lg-past"></i>已过 <i class="lg-future"></i>未到</span>
+      <span class="fold-tip">正常日已折叠，点“全部 31 天”展开</span>
+    </div>
+    <div class="scroll"><table id="detail"><thead><tr><th>日期</th><th class="num">当日库存</th><th class="num">今日计划发货</th><th class="num">今日结余库存</th><th class="num">占库不可发</th><th>客户</th><th class="num">计划产能</th><th>状态</th><th>备注</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <footer>
+    说明：① 原表 12 月「真实库存(t)」「真实产能(t)」为空，库存判断使用「预计库存(t)」；② 原表无出发地/线路字段，起点按用户确认的乌斯太处理，途经城市为常见公路走廊近似，实际路线请以运输计划为准；③ 天气为 <span id="footWxDate">—</span> 获取的 Open-Meteo 逐日预报（最多 16 天），远期预报不确定性较高；④ 雨雪预警基于沿线城市当日累计降雪 ≥1mm 或明显降雨，不等同于封路结论，请结合交通部门实时信息决策；⑤ 在途时间基于 OSRM 公路里程/时长按重载货车修正（纯驾驶约 ×1.15），再叠加每 4 小时短休与超 8 小时日驾驶限制的过夜，为计划参考值，实际受装载、路况、限行与天气影响；⑥ 「当日库存/今日结余库存」按用户定义由预计库存按日错位取值（12.1 当日库存取 11 月结转 <span id="footCarry">—</span>t），「占库不可发」原文为文本（如「21.75吨立威带字标签-3号库」），看板中仅提取吨数；该列为当日占用状态快照，非当日新增，不跨日累加。
+  </footer>
+</div>
+
+<script>
+const DATA = __DATA__;
+const LEVEL = {high:['高风险','b-red','hi'],mid:['中风险','b-amber','mi'],low:['轻微','b-blue',''],none:['无雨雪','b-green','']};
+const meta = DATA.meta;
+const rows = DATA.rows;
+const TODAY = meta.today;
+const fmt = v => (v==null||v==='' ? '—' : String(Math.round(Number(v)*100)/100));
+const md = s => String(s).slice(5).replace('-','.');
+const lowDays = rows.filter(r=>r.inv_alert);
+const watchDays = rows.filter(r=>r.inv_watch);
+const shipDays = rows.filter(r=>r.ship);
+
+const weatherDays = new Set();
+Object.values(DATA.route_days).forEach(arr=>arr.forEach(a=>{
+  if(a.level==='high'||a.level==='mid') weatherDays.add(md(a.date));
+}));
+rows.forEach(r=>{ if(r.note && r.note.indexOf('雪')>=0) weatherDays.add(r.date); });
+
+document.getElementById('tagReread').textContent = '数据重读：'+meta.reread;
+document.getElementById('footWxDate').textContent = meta.weather_date;
+document.getElementById('footCarry').textContent = fmt(meta.carry_open);
+
+const bothDays = lowDays.filter(r=>weatherDays.has(r.date));
+const wxDates = Array.from(weatherDays).sort();
+document.getElementById('bannerTitle').textContent =
+  '综合预警：低库存 '+lowDays.length+' 天 + 雨雪影响运输 '+wxDates.length+' 天';
+document.getElementById('bannerText').textContent = bothDays.length
+  ? bothDays.map(r=>r.date).join(' / ')+' 同时命中「预计库存低于 60 吨」与「沿线雨雪」，为最高优先级。数据重读于 '+meta.reread+'。'
+  : '低库存日：'+(lowDays.map(r=>r.date).join(' / ')||'无')+'；沿线雨雪日共 '+wxDates.length+' 天。数据重读于 '+meta.reread+'。';
+
+document.getElementById('kOpen').innerHTML = fmt(meta.carry_open)+' <small>t</small>';
+document.getElementById('kClose').innerHTML = fmt(rows[rows.length-1].inv)+' <small>t</small>';
+document.getElementById('kCloseFoot').textContent = rows[rows.length-1].date+' 预计库存';
+const shipTotal = rows.reduce((s,r)=>s+(r.ship||0),0);
+document.getElementById('kShip').innerHTML = (Math.round(shipTotal*100)/100)+' <small>t</small>';
+document.getElementById('kShipFoot').textContent = '31 天 · '+shipDays.length+' 个发货日';
+document.getElementById('kLow').innerHTML = lowDays.length+' <small>天</small>';
+document.getElementById('kLowFoot').textContent = lowDays.map(r=>r.date).join(' / ')||'无';
+document.getElementById('kWx').innerHTML = wxDates.length+' <small>天</small>';
+document.getElementById('kWxFoot').textContent = wxDates.length
+  ? wxDates[0]+' – '+wxDates[wxDates.length-1]+'（未来10天）' : '未来10天无显著雨雪';
+
+const trow = rows.find(r=>r.day===TODAY) || rows[rows.length-1];
+document.getElementById('snapTitle').textContent = '今日库存快照（'+trow.date+'）';
+document.getElementById('tOpen').innerHTML = fmt(trow.open_inv)+' <small>t</small>';
+document.getElementById('tOpenFoot').textContent = (trow.day>1?rows[trow.day-2].date:'11月结转')+' 预计库存';
+document.getElementById('tShip').innerHTML = trow.ship ? fmt(trow.ship)+' <small>t</small>' : '0 <small>t</small>';
+document.getElementById('tShipFoot').textContent = (trow.cust ? trow.cust+' · ' : '')+trow.date+' 计划发货';
+document.getElementById('tClose').innerHTML = fmt(trow.inv)+' <small>t</small>';
+document.getElementById('tCloseCard').className = 'kpi '+(trow.inv_alert?'red':(trow.inv_watch?'amber':'green'));
+document.getElementById('tCloseFoot').textContent = trow.date+' 预计库存 · '+(trow.inv_alert?'低库存预警':(trow.inv_watch?'临界关注':'正常'));
+document.getElementById('tOcc').innerHTML = (trow.occupied||0)+' <small>t</small>';
+document.getElementById('tOccFoot').textContent = trow.occupied ? ('当日 '+trow.occupied_text) : '当日无占库不可发';
+// 当日可发库存 = 当日库存（昨日结余）− 占库不可发，低于 0 按 0 计
+const avail = Math.max(0, (trow.open_inv||0) - (trow.occupied||0));
+document.getElementById('tAvail').innerHTML = fmt(avail)+' <small>t</small>';
+document.getElementById('tAvailCard').className = 'kpi '+(avail<60?'red':(avail<65?'amber':'blue'));
+document.getElementById('tAvailFoot').textContent = fmt(trow.open_inv)+' − '+fmt(trow.occupied||0)+' 占库'+(avail<60?' · 可发不足':'');
+
+const alerts = document.getElementById('alerts');
+const minLow = lowDays.length ? Math.min.apply(null, lowDays.map(r=>r.inv)) : null;
+const rendered = new Set();
+function pushAlert(r, badge, label){
+  if(rendered.has(r.date)) return;
+  rendered.add(r.date);
+  const w = weatherDays.has(r.date);
+  const ex = [];
+  if(r.cust) ex.push(r.cust);
+  if(r.ship) ex.push('发货 '+fmt(r.ship)+'t');
+  ex.push('产能 '+fmt(r.cap)+'t');
+  if(r.note) ex.push('备注「'+r.note+'」');
+  const lowmark = (label==='预警' && r.inv===minLow) ? '（月内最低）' : '';
+  let extra = ex.join(' · ');
+  if(label==='预警' && w) extra += ' → <b>双预警</b>';
+  alerts.insertAdjacentHTML('beforeend',
+    '<li><span class="badge '+badge+'">'+label+'</span><div><div class="t">'+r.date+' · 预计库存 '+fmt(r.inv)+' 吨'+lowmark+'</div><div class="d">'+extra+'</div></div></li>');
+}
+lowDays.forEach(r=>pushAlert(r,'b-red','预警'));
+watchDays.forEach(r=>pushAlert(r,'b-amber','临界'));
+if(!rendered.has(trow.date)) pushAlert(trow,'b-blue','背景');
+
+let snowTop=null, snowN=0;
+Object.values(DATA.route_days).forEach(arr=>arr.forEach(a=>{
+  const n = a.events.filter(e=>e.snow>0).length;
+  if(n>snowN){snowN=n;snowTop=a.date;}
+}));
+const snowRow = snowTop ? rows.find(r=>r.date===md(snowTop)) : null;
+document.getElementById('wxNote').textContent = snowTop
+  ? md(snowTop)+' 沿线约 '+snowN+' 个监测城市有降雪'+(snowRow&&snowRow.note&&snowRow.note.indexOf('雪')>=0?'，与表内备注一致':'')+'，建议当日暂缓或错峰发运。'
+  : '未来10天沿线无显著降雪，按常规计划发运。';
+
+const occDays = rows.filter(r=>r.occupied);
+const occDesc = occDays.length
+  ? occDays.map(r=>r.date+' '+fmt(r.occupied)+' 吨（'+String(r.occupied_text).replace(/^[0-9.]+吨/,'')+'）').join('、')
+  : '本月各日无占库不可发记录';
+document.getElementById('detailHint').innerHTML =
+  '单位：吨。「当日库存」= 表中昨日结余，「今日结余库存」= 表中当天库存（真实库存为空，按预计库存）；「占库不可发」为原表文本列解析出的吨数，表示当日占用不可发的库存存量快照：'+occDesc+'。上月结余行的占库不归属具体日期，未计入每日数据。';
+
+const ws = document.getElementById('wsummary');
+Object.entries(DATA.routes).forEach(([dest, cities])=>{
+  const arr = DATA.route_days[dest];
+  const hits = arr.filter(a=>a.level==='high'||a.level==='mid');
+  const lv = hits.some(a=>a.level==='high')?'high':(hits.length?'mid':'none');
+  const color = lv==='high'?'var(--red)':(lv==='mid'?'var(--amber)':'var(--green)');
+  const pct = Math.min(100, hits.length/10*100);
+  ws.insertAdjacentHTML('beforeend',
+    `<div class="wmini"><div class="name">→ ${dest}</div><div class="cnt">${LEVEL[lv][0]} · ${hits.length}/10 天有雨雪</div><div class="bar"><i style="width:${pct}%;background:${color}"></i></div></div>`);
+});
+
+const et = document.querySelector('#etatab tbody');
+Object.entries(DATA.eta).forEach(([dest,e])=>{
+  et.insertAdjacentHTML('beforeend',
+    `<tr><td><b>乌斯太 → ${dest}</b></td><td class="num">${e.km.toLocaleString()} km</td><td class="num">约 ${e.drive} 小时</td>
+     <td class="num"><b>${e.elapsed}</b></td><td>${e.days}</td></tr>`);
+});
+
+const rc = document.getElementById('routes');
+Object.entries(DATA.routes).forEach(([dest, cities])=>{
+  const arr = DATA.route_days[dest];
+  const hits = arr.filter(a=>a.level==='high'||a.level==='mid');
+  const lv = hits.some(a=>a.level==='high')?'high':(hits.length?'mid':'none');
+  const e = DATA.eta[dest];
+  const worst = hits.length ? hits.reduce((m,a)=>(a.level==='high'&&m.level!=='high')?a:m,hits[0]) : null;
+  const summary = hits.length
+    ? `<div class="mini-summary">未来10天 ${hits.length} 天有雨雪 · 最高风险 ${worst.date.slice(5).replace('-','.')}（${LEVEL[worst.level][0]}）</div>`
+    : '<div class="mini-summary">未来10天沿线无显著雨雪</div>';
+  const chips = hits.length ? hits.map(a=>{
+    const cs = a.events.filter(x=>x.snow>0).map(x=>`${x.city}雪${x.snow}mm`).join('、') || a.events.map(x=>`${x.city}雨${x.rain}mm`).join('、');
+    return `<span class="chip ${LEVEL[a.level][2]}">${a.date.slice(5).replace('-','.')} · ${cs}</span>`;
+  }).join('') : '<span class="empty">未来10天沿线无显著雨雪</span>';
+  rc.insertAdjacentHTML('beforeend',
+    `<div class="route risk-${lv}"><div class="rh"><span class="dest">乌斯太 → ${dest}</span><span class="badge ${LEVEL[lv][1]}">${LEVEL[lv][0]}</span></div>
+     <div class="path">途经（近似）：${cities.join(' · ')}</div>
+     <div class="eta-line">里程 <b>${e.km.toLocaleString()} km</b> · 重载纯驾驶约 <b>${e.drive} 小时</b> · 含休息在途 <b>${e.elapsed}</b>（${e.days}）</div>
+     ${summary}
+     <div style="margin-top:9px"><button class="detail-btn" data-route="${dest}">查看天气明细 ▾</button></div>
+     <div class="details" id="rd-${dest}"><div class="chips">${chips}</div></div></div>`);
+});
+document.querySelectorAll('.detail-btn[data-route]').forEach(b=>b.addEventListener('click',()=>{
+  const d = document.getElementById('rd-'+b.dataset.route);
+  d.classList.toggle('open');
+  b.textContent = d.classList.contains('open') ? '收起天气明细 ▴' : '查看天气明细 ▾';
+}));
+
+const rel = {};
+Object.keys(DATA.key_weather).forEach(dt=>{
+  const d = dt.slice(5).replace('-','.');
+  const r = rows.find(x=>x.date===d);
+  const parts = [];
+  if (r && r.inv_alert) parts.push('库存预警 '+fmt(r.inv)+'t');
+  if (r && r.ship) parts.push((r.cust||'')+' 发货 '+fmt(r.ship)+'t');
+  if (r && r.note) parts.push('备注「'+r.note+'」');
+  rel[dt] = parts.length ? parts.join(' · ') : '关键天气观察日';
+});
+const kt = document.querySelector('#keytab tbody');
+Object.entries(DATA.key_weather).forEach(([dt, evs], i)=>{
+  const snowN = evs.filter(e=>e.snow>0).length;
+  const summary = evs.length ? `${evs.length} 个城市有雨雪（降雪 ${snowN} 个）` : '沿线无显著雨雪（远期预报）';
+  const txt = evs.length ? evs.map(e=>`${e.city}：${e.desc}${e.snow>0?' '+e.snow+'mm雪':''}${e.rain>0?' '+e.rain+'mm雨':''}`).join('；') : '沿线各城市无显著雨雪（远期预报，仅供参考）';
+  kt.insertAdjacentHTML('beforeend',
+    `<tr><td><b>${dt.slice(5).replace('-','.')}</b></td><td>${rel[dt]}</td><td>${summary}</td><td><button class="detail-btn" data-key="${i}">展开 ▾</button></td></tr>
+     <tr class="keydetail" id="kd-${i}"><td colspan="4">${txt}</td></tr>`);
+});
+document.querySelectorAll('.detail-btn[data-key]').forEach(b=>b.addEventListener('click',()=>{
+  const d = document.getElementById('kd-'+b.dataset.key);
+  d.classList.toggle('open');
+  b.textContent = d.classList.contains('open') ? '收起 ▴' : '展开 ▾';
+}));
+
+const dt = document.querySelector('#detail tbody');
+DATA.rows.forEach(r=>{
+  const dstr = '12.'+r.day;
+  const w = weatherDays.has(dstr);
+  const low = r.inv_alert, both = low && w;
+  const occ = r.occupied ? `<b>${r.occupied.toFixed(2)}</b>` : '—';
+  const note = [r.note, r.occupied_text].filter(Boolean).join('；') || '—';
+  const st = both ? '<span class="badge b-red">库存+天气</span>' :
+             low ? '<span class="badge b-red">库存预警</span>' :
+             (r.inv_watch ? '<span class="badge b-amber">临界</span>' : (w ? '<span class="badge b-blue">沿线雨雪</span>' : '<span class="badge b-green">正常</span>'));
+  // 占库不可发是“当日占用状态快照”，非异常事件（状态标签也将其显示为正常），故不计入 abnormal；
+  // 需要查看占库的日子请用「占库不可发」筛选按钮。
+  const abnormal = low || w || r.inv_watch;
+  const phase = r.day === TODAY ? 'today' : (r.day < TODAY ? 'past' : 'future');
+  const dateCell = r.date + (r.day===TODAY ? '<span class="today-tag">今天</span>' : '');
+  dt.insertAdjacentHTML('beforeend',
+    `<tr class="phase-${phase} ${abnormal?'':'row-normal'} ${low?'low':(r.inv_watch?'watch':'')}" data-low="${low?1:0}" data-w="${w?1:0}" data-both="${both?1:0}" data-occ="${r.occupied?1:0}" data-abn="${abnormal?1:0}" data-today="${r.day===TODAY?1:0}">
+     <td>${dateCell}</td><td class="num">${r.open_inv.toFixed(2)}</td><td class="num">${r.ship??'—'}</td>
+     <td class="num"><b>${r.inv.toFixed(2)}</b></td><td class="num">${occ}</td>
+     <td>${r.cust||'—'}</td><td class="num">${r.cap}</td><td>${st}</td><td>${note}</td></tr>`);
+});
+function applyDetailFilter(f){
+  document.querySelectorAll('#detail tbody tr').forEach(tr=>{
+    // “今天”行始终保留为时间定位锚点，不随筛选隐藏
+    const show = (tr.dataset.today==='1' || f==='all') ? true :
+                 f==='abnormal' ? tr.dataset.abn==='1' :
+                 (f==='low'&&tr.dataset.low==='1')||(f==='weather'&&tr.dataset.w==='1')||
+                 (f==='both'&&tr.dataset.both==='1')||(f==='occ'&&tr.dataset.occ==='1');
+    // 注意：CSS 有 #detail tr.row-normal{display:none}，内联设为空串会回退到该规则导致正常行仍隐藏。
+    // 显示时必须显式给 table-row，覆盖 CSS 规则；隐藏才用 none。
+    tr.style.display = show?'table-row':'none';
+  });
+}
+applyDetailFilter('abnormal');  // 默认只看异常
+document.querySelectorAll('.filters button[data-f]').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.filters button[data-f]').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on'); applyDetailFilter(b.dataset.f);
+}));
+
+// ===== 发货追踪渲染 =====
+const st = document.querySelector('#shiptab tbody');
+const RISK = {high:['高风险','b-red','r-high'],mid:['中风险','b-amber','r-mid'],low:['轻微','b-blue','r-low'],none:['无','b-green','r-none']};
+let shipAbn = 0;
+(DATA.shipments||[]).forEach(s=>{
+  if(s.abnormal) shipAbn++;
+  const logi = !!s.logistics;
+  const destTag = logi ? `<span class="dest-tag logi">${s.dest}</span>` : `<span class="dest-tag">${s.dest}</span>`;
+  const risk = RISK[s.risk]||RISK.none;
+  const riskCell = logi ? '<span class="ship-note">—</span>' :
+    `<span class="badge ${risk[1]}"><span class="risk-dot ${risk[2]}"></span>${risk[0]}</span>`;
+  const arrive = logi ? '—' : `<b class="${s.abnormal?'arrive':''}">${s.arrive_date}</b>`;
+  const eta = logi ? '—' : (s.eta_days===0?'当天':s.eta_label);
+  const noteParts = [];
+  if(s.special) noteParts.push('备注特殊量');
+  else if(s.multi) noteParts.push('默认30t');
+  if(s.note) noteParts.push(s.note);
+  if(s.abnormal) noteParts.push('沿线雨雪，可能延误');
+  const qtyCell = s.qty!=null ? `${s.qty}<small style="color:var(--muted);font-weight:400"> t</small>` : '—';
+  st.insertAdjacentHTML('beforeend',
+    `<tr class="${s.abnormal?'ship-abnormal':''}" data-abn="${s.abnormal?1:0}" data-logi="${logi?1:0}">
+     <td>${s.date}</td><td>${s.client}</td><td>${destTag}</td><td class="num">${qtyCell}</td>
+     <td class="num">${eta}</td><td class="num">${arrive}</td><td>${riskCell}</td><td class="ship-note">${noteParts.join('；')||'—'}</td></tr>`);
+});
+document.getElementById('shipCount').textContent = `共 ${(DATA.shipments||[]).length} 条 · 异常 ${shipAbn} 条`;
+function applyShipFilter(f){
+  document.querySelectorAll('#shiptab tbody tr').forEach(tr=>{
+    const abn = tr.dataset.abn==='1';
+    const show = f==='all' ? true : f==='abnormal' ? abn : !abn;
+    tr.style.display = show?'':'none';
+  });
+}
+document.querySelectorAll('.filters button[data-s]').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.filters button[data-s]').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on'); applyShipFilter(b.dataset.s);
+}));
+applyShipFilter('abnormal');  // 默认重点显示异常
+</script>
+</body>
+</html>
