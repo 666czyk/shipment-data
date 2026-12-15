@@ -1,18 +1,33 @@
 name: 自动同步发货计划表
 
-# 每天北京时间 08:00 / 13:00 / 18:00 自动把 OneDrive 在线表格
-# 经 Cloudflare 中转拉取到本仓库，供云端看板脚本从 GitHub raw 直连下载。
-# UTC = 北京时间 - 8，故 cron 为 00:00 / 05:00 / 10:00。
+# 每天北京时间 07:40 / 12:40 / 17:40 把 OneDrive 在线表格
+# 经 Cloudflare 中转拉取到本仓库，供看板脚本从 GitHub raw 直连下载。
+#
+# 触发方式（双保险，任一触发即可）：
+#  1) GitHub 内置 schedule —— 官方承认高峰期会延迟/漏触发，仅作兜底
+#  2) cron-job.org 外部 POST repository_dispatch —— 主触发，稳定可靠
+#     event_type = sync-xlsx
+#  3) Actions 页面手动 Run workflow
 on:
   schedule:
+    # UTC 23:40 / 04:40 / 09:40 = 北京 07:40 / 12:40 / 17:40
     - cron: '40 23,4,9 * * *'
-  workflow_dispatch:  # 允许在 Actions 页面手动点“Run workflow”
+  repository_dispatch:
+    types: [sync-xlsx]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 防止外部触发与内置触发重叠运行
+concurrency:
+  group: sync-xlsx
+  cancel-in-progress: false
 
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      # 必须先检出仓库，否则工作目录不是 git 仓库，git add/commit/push 会失败
       - name: 检出仓库
         uses: actions/checkout@v4
 
