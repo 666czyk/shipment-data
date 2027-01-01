@@ -143,7 +143,7 @@
 
   <section class="panel">
     <h2 id="snapTitle">今日库存快照</h2>
-    <p class="hint">当日库存取表中「昨天」的库存，今日结余库存取表中「当天」的库存；<b>当日可发库存 = 当日库存 − 占库不可发</b>。原表真实库存整月为空，均按预计库存计算。</p>
+    <p class="hint">当日库存取表中「昨天」的库存，今日结余库存取表中「当天」的库存；<b>当日可发库存 = 当日库存 − 占库不可发</b>。库存计算统一采用表中「预计库存」列。</p>
     <div class="today-grid">
       <div class="kpi blue"><div class="lab">当日库存（昨日结余）</div><div class="val" id="tOpen">—</div><div class="foot" id="tOpenFoot">12.11 预计库存</div></div>
       <div class="kpi" id="tAvailCard"><div class="lab">当日可发库存</div><div class="val" id="tAvail">—</div><div class="foot" id="tAvailFoot">当日库存 − 占库不可发</div></div>
@@ -167,7 +167,7 @@
 
   <section class="panel">
     <h2>预计库存趋势（吨）</h2>
-    <p class="hint">蓝色竖线标注「今天」位置，竖线左侧为已过日期（实线）、右侧为未来预测（浅底+虚线）；红色虚线为 60 吨预警线，红点为低库存日，黄点为临界日。12月「真实库存」整月为空，预警依据逐日推算的「预计库存」。</p>
+    <p class="hint">蓝色竖线标注「今天」位置，竖线左侧为已过日期（实线）、右侧为未来预测（浅底+虚线）；红色虚线为 60 吨预警线，红点为低库存日，黄点为临界日。预警依据逐日推算的「预计库存」。</p>
     <svg class="chart" viewBox="0 0 1000 330" role="img" aria-label="12月预计库存趋势图">__CHART__</svg>
   </section>
 
@@ -209,19 +209,19 @@
     <p class="hint" id="detailHint">—</p>
     <div class="filters" style="flex-wrap:wrap;align-items:center">
       <button class="on" data-f="abnormal">仅异常（默认）</button>
-      <button data-f="all">全部 31 天</button>
+      <button data-f="all" id="btnAllDays">全部</button>
       <button data-f="low">库存预警</button>
       <button data-f="weather">沿线雨雪</button>
       <button data-f="both">双预警</button>
       <button data-f="occ">占库不可发</button>
       <span class="legend"><i class="lg-today"></i>今天 <i class="lg-past"></i>已过 <i class="lg-future"></i>未到</span>
-      <span class="fold-tip">正常日已折叠，点“全部 31 天”展开</span>
+      <span class="fold-tip" id="foldTip">正常日已折叠</span>
     </div>
     <div class="scroll"><table id="detail"><thead><tr><th>日期</th><th class="num">当日库存</th><th class="num">今日计划发货</th><th class="num">今日结余库存</th><th class="num">占库不可发</th><th>客户</th><th class="num">计划产能</th><th>状态</th><th>备注</th></tr></thead><tbody></tbody></table></div>
   </section>
 
   <footer>
-    说明：① 原表 12 月「真实库存(t)」「真实产能(t)」为空，库存判断使用「预计库存(t)」；② 原表无出发地/线路字段，起点按用户确认的乌斯太处理，途经城市为常见公路走廊近似，实际路线请以运输计划为准；③ 天气为 <span id="footWxDate">—</span> 获取的 Open-Meteo 逐日预报（最多 16 天），远期预报不确定性较高；④ 雨雪预警基于沿线城市当日累计降雪 ≥1mm 或明显降雨，不等同于封路结论，请结合交通部门实时信息决策；⑤ 在途时间基于 OSRM 公路里程/时长按重载货车修正（纯驾驶约 ×1.15），再叠加每 4 小时短休与超 8 小时日驾驶限制的过夜，为计划参考值，实际受装载、路况、限行与天气影响；⑥ 「当日库存/今日结余库存」按用户定义由预计库存按日错位取值（12.1 当日库存取 11 月结转 <span id="footCarry">—</span>t），「占库不可发」原文为文本（如「21.75吨立威带字标签-3号库」），看板中仅提取吨数；该列为当日占用状态快照，非当日新增，不跨日累加。
+    说明：① 库存判断统一使用表中「预计库存(t)」列；② 原表无出发地/线路字段，起点按用户确认的乌斯太处理，途经城市为常见公路走廊近似，实际路线请以运输计划为准；③ 天气为 <span id="footWxDate">—</span> 获取的 Open-Meteo 逐日预报（最多 16 天），远期预报不确定性较高；④ 雨雪预警基于沿线城市当日累计降雪 ≥1mm 或明显降雨，不等同于封路结论，请结合交通部门实时信息决策；⑤ 在途时间基于 OSRM 公路里程/时长按重载货车修正（纯驾驶约 ×1.15），再叠加每 4 小时短休与超 8 小时日驾驶限制的过夜，为计划参考值，实际受装载、路况、限行与天气影响；⑥ 「当日库存/今日结余库存」按用户定义由预计库存按日错位取值（12.1 当日库存取 11 月结转 <span id="footCarry">—</span>t），「占库不可发」原文为文本（如「21.75吨立威带字标签-3号库」），看板中仅提取吨数；该列为当日占用状态快照，非当日新增，不跨日累加。
   </footer>
 </div>
 
@@ -260,7 +260,7 @@ document.getElementById('kClose').innerHTML = fmt(rows[rows.length-1].inv)+' <sm
 document.getElementById('kCloseFoot').textContent = rows[rows.length-1].date+' 预计库存';
 const shipTotal = rows.reduce((s,r)=>s+(r.ship||0),0);
 document.getElementById('kShip').innerHTML = (Math.round(shipTotal*100)/100)+' <small>t</small>';
-document.getElementById('kShipFoot').textContent = '31 天 · '+shipDays.length+' 个发货日';
+document.getElementById('kShipFoot').textContent = rows.length+' 天 · '+shipDays.length+' 个发货日';
 document.getElementById('kLow').innerHTML = lowDays.length+' <small>天</small>';
 document.getElementById('kLowFoot').textContent = lowDays.map(r=>r.date).join(' / ')||'无';
 document.getElementById('kWx').innerHTML = wxDates.length+' <small>天</small>';
@@ -270,7 +270,7 @@ document.getElementById('kWxFoot').textContent = wxDates.length
 const trow = rows.find(r=>r.day===TODAY) || rows[rows.length-1];
 document.getElementById('snapTitle').textContent = '今日库存快照（'+trow.date+'）';
 document.getElementById('tOpen').innerHTML = fmt(trow.open_inv)+' <small>t</small>';
-document.getElementById('tOpenFoot').textContent = (trow.day>1?rows[trow.day-2].date:'11月结转')+' 预计库存';
+document.getElementById('tOpenFoot').textContent = (trow.day>1?rows[trow.day-2].date:(meta.prev_month+'月结转'))+' 预计库存';
 document.getElementById('tShip').innerHTML = trow.ship ? fmt(trow.ship)+' <small>t</small>' : '0 <small>t</small>';
 document.getElementById('tShipFoot').textContent = (trow.cust ? trow.cust+' · ' : '')+trow.date+' 计划发货';
 document.getElementById('tClose').innerHTML = fmt(trow.inv)+' <small>t</small>';
@@ -427,6 +427,8 @@ function applyDetailFilter(f){
     tr.style.display = show?'table-row':'none';
   });
 }
+document.getElementById('btnAllDays').textContent = '全部 '+rows.length+' 天';
+document.getElementById('foldTip').textContent = '正常日已折叠，点“全部 '+rows.length+' 天”展开';
 applyDetailFilter('abnormal');  // 默认只看异常
 document.querySelectorAll('.filters button[data-f]').forEach(b=>b.addEventListener('click',()=>{
   document.querySelectorAll('.filters button[data-f]').forEach(x=>x.classList.remove('on'));

@@ -1,25 +1,38 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-12月发货库存与线路天气看板 —— 自包含同步脚本（云端/本地均可运行）
+发货库存与线路天气看板 —— 自包含同步脚本（云端/本地均可运行，年份/月份动态识别）
 
 特点：
   1. 仅用 Python 标准库，无需 openpyxl / pandas / requests；
-  2. 自己下载 OneDrive 在线表格并解析 12 月 sheet；
+  2. 自己下载 OneDrive 在线表格，按表头自动识别列布局并解析当月 sheet；
   3. 自己抓取 Open-Meteo 沿线天气；
   4. 内置 HTML 模板与静态配置（线路、ETA），生成完整看板；
   5. 单文件运行：python3 sync_dashboard.py，默认输出到脚本同目录。
 
 环境变量（可选）：
   REREAD_TAG   覆盖“数据重读”时间戳，格式如 12-12 16:30
+  SHEET_YEAR   指定年份（默认取北京时间当前年）
+  SHEET_MONTH  指定月份（默认取北京时间当前月）
+  SHEET_NAME   指定 sheet 名（默认 f'{MONTH}月'）
+  XLSX_URL     指定 xlsx 中转/直链（逗号分隔多个，优先于 OneDrive 直连）
+  LOCAL_XLSX   本地 xlsx 路径（离线重渲染用）
+  OUT_NAME     输出文件名
 """
-import os, re, json, sys, time, zipfile, shutil, urllib.request, urllib.parse, http.cookiejar
+import os, re, json, sys, time, zipfile, shutil, calendar, urllib.request, urllib.parse, http.cookiejar
 from xml.etree import ElementTree as ET
 from datetime import datetime, timezone, timedelta
 
+WK_BJ = timezone(timedelta(hours=8))
+_now_bj = datetime.now(WK_BJ)
+YEAR = int(os.environ.get('SHEET_YEAR') or _now_bj.year)
+MONTH = int(os.environ.get('SHEET_MONTH') or _now_bj.month)
+SHEET_NAME = os.environ.get('SHEET_NAME') or f'{MONTH}月'
+
 # ---------------- 静态配置 ----------------
-SHARE_URL = 'https://1drv.ms/x/c/1601d787f719f91b/IQB_HDf7XNVlTL7VM2e4IS7aAfm7YaeQTn0y-11mWBebJeA'
-DOWNLOAD_URL = ('https://onedrive.live.com/personal/1601d787f719f91b/_layouts/15/download.aspx'
+SHARE_URL = os.environ.get('ONEDRIVE_SHARE_URL') or 'https://1drv.ms/x/c/1601d787f719f91b/IQAPncL0V44gQqvE08OQDT2PARr_xWyfGAmATAU_MI-ha-0'
+DOWNLOAD_URL = (os.environ.get('ONEDRIVE_DOWNLOAD_URL') or
+                'https://onedrive.live.com/personal/1601d787f719f91b/_layouts/15/download.aspx'
                 '?UniqueId=fb371c7f-d55c-4c65-bed5-3367b8212eda&Translate=false')
 UA = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36')
@@ -65,13 +78,6 @@ def parse_special_qty(note):
             num = num / 1000.0
         out[name] = num
     return out
-
-# 关键日期不再写死：由 fetch_weather() 依据「实时预报窗口内的雨雪日 + 库存预警日 + 表内天气备注日」动态推导
-NOTES_FALLBACK = {2: '立威可能窜', 5: '金象危货车', 6: '春江8号送到', 8: '金朗10号送到',
-                  9: '赫腾8.25吨发物流14号送到-带标签', 10: '春江12号送到/王泽50kg',
-                  11: '金象危货车', 12: '王泽50kg', 15: '预报有雪（表内天气备注）',
-                  16: '春江18号送到', 17: '金朗19号送到', 23: '金朗25号送到', 29: '金朗30号送到'}
-WK_BJ = timezone(timedelta(hours=8))
 
 # ---------------- 工具 ----------------
 def log(*a): print('[sync]', *a, flush=True)
@@ -135,7 +141,7 @@ def download_xlsx():
             log(kind + '失败:', str(e)[:200])
     raise RuntimeError('所有下载方式均失败：' + str(last_err))
 
-# ---------------- 2. 解析 12 月 sheet ----------------
+# ---------------- 2. 解析当月 sheet（按表头自动识别列布局） ----------------
 NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 RNS = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
 
@@ -143,27 +149,42 @@ def col_of(ref):
     m = re.match(r'([A-Z]+)', ref)
     return m.group(1) if m else ''
 
-def parse_sheet12(xlsx_bytes):
+def col_letter(n):
+    s = ''
+    while n > 0:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+HEADER_KEYS = {
+    'date': '日期', 'cust': '客户', 'ship': '计划发货数量',
+    'cap_real': '真实产能', 'cap_plan': '计划产能', 'transfer': '调货',
+    'inv_real': '真实库存', 'inv': '预计库存', 'note': '备注', 'occupied': '占库不可发',
+}
+
+def parse_sheet(xlsx_bytes):
+    global YEAR, MONTH
     z = zipfile.ZipFile(__import__('io').BytesIO(xlsx_bytes))
-    # 共享字符串
     ss = []
     if 'xl/sharedStrings.xml' in z.namelist():
         root = ET.fromstring(z.read('xl/sharedStrings.xml'))
         for si in root.findall(NS + 'si'):
             ss.append(''.join(t.text or '' for t in si.iter(NS + 't')))
-    # 找到 name == '12月' 的 sheet 文件
     wb = ET.fromstring(z.read('xl/workbook.xml'))
     rels = ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
     relmap = {r.get('Id'): r.get('Target') for r in rels}
     sheet_file = None
+    sheet_names = []
     for s in wb.find(NS + 'sheets'):
-        if s.get('name') == '12月':
+        name = s.get('name')
+        sheet_names.append(name)
+        if name == SHEET_NAME:
             rid = s.get(RNS + 'id')
             tgt = relmap.get(rid, '')
             sheet_file = 'xl/' + tgt.lstrip('/').replace('xl/', '', 1)
             break
     if not sheet_file or sheet_file not in z.namelist():
-        raise RuntimeError('未找到 12月 sheet: ' + str(sheet_file))
+        raise RuntimeError(f'未找到 {SHEET_NAME} sheet（可用：{sheet_names}）')
     sh = ET.fromstring(z.read(sheet_file))
     cells = {}
     for c in sh.iter(NS + 'c'):
@@ -188,35 +209,64 @@ def parse_sheet12(xlsx_bytes):
         try: return round(float(s), 3)
         except ValueError: return None
 
-    carry = num('H', 4) or 69.75
+    # 按第 2 行表头自动定位列（兼容有无「调货」列的不同月份版式）
+    header = {}
+    cols = [col_of(ref) for ref in cells if re.match(r'^[A-Z]+2$', ref)]
+    for c in cols:
+        txt = re.sub(r'\s+', '', cell(c, 2))
+        for key, kw in HEADER_KEYS.items():
+            if kw in txt and key not in header:
+                header[key] = c
+    for must in ('date', 'cust', 'ship', 'note', 'occupied'):
+        if must not in header:
+            raise RuntimeError(f'表头缺少必要列 {HEADER_KEYS[must]}：{header}')
+    inv_col = header.get('inv') or header.get('inv_real') or 'H'
+    cap_col = header.get('cap_plan') or header.get('cap_real') or 'E'
+    log('表头列映射:', header)
+
+    # 年份/月份：优先表内标题与日期行，其次当前时间
+    title = cell('A', 1)
+    sm = re.search(r'(\d{1,2})月', SHEET_NAME)
+    if sm: MONTH = int(sm.group(1))
+    ym = re.search(r'(20\d{2})', title)
+    title_year = int(ym.group(1)) if ym else None
+    if title_year: YEAR = title_year
+    days_in_month = calendar.monthrange(YEAR, MONTH)[1]
+    carry = num(inv_col, 4) or 0
+    carry_note = cell(header['note'], 4)
+
     rows = []
-    # 日期在 A 列：2026.12.1 ... 从第 5 行开始
-    for r in range(5, 40):
-        a = cell('A', r)
-        m = re.search(r'2026\.12\.(\d{1,2})', a)
+    max_row = max((int(re.search(r'\d+', ref).group()) for ref in cells), default=40)
+    for r in range(5, max_row + 1):
+        a = cell(header['date'], r)
+        m = re.search(r'(\d{4})\.(\d{1,2})\.(\d{1,2})', a)
         if not m: continue
-        d = int(m.group(1))
-        if not (1 <= d <= 31): continue
-        occ_raw = cell('J', r)
+        yr, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if mo != MONTH or not (1 <= d <= days_in_month): continue
+        if yr != YEAR:
+            log(f'警告：{SHEET_NAME} 第{r}行日期年份 {yr} 与标题年份 {YEAR} 不一致，按标题年份处理')
+        occ_raw = cell(header['occupied'], r)
         om = re.search(r'([\d.]+)\s*吨', occ_raw)
         occ = float(om.group(1)) if om else 0
         rows.append({
-            'day': d, 'date': f'12.{d}',
-            'open_inv': 0, 'inv': num('H', r) or 0,
-            'ship': num('C', r), 'cap': num('E', r) or num('D', r) or 0,
-            'cust': cell('B', r), 'note': cell('I', r) or NOTES_FALLBACK.get(d, ''),
+            'day': d, 'date': f'{MONTH}.{d}',
+            'open_inv': 0, 'inv': num(inv_col, r) or 0,
+            'ship': num(header['ship'], r), 'cap': num(cap_col, r) or 0,
+            'cust': cell(header['cust'], r), 'note': cell(header['note'], r),
             'occupied': occ, 'occupied_text': occ_raw,
         })
     rows.sort(key=lambda x: x['day'])
-    # 当日库存 = 前一日预计库存；12.1 取 11 月结转
+    # 当日库存 = 前一日预计库存；本月 1 日取上月结转
     for i, r in enumerate(rows):
         r['open_inv'] = round(carry if i == 0 else rows[i-1]['inv'], 3)
         r['inv'] = round(r['inv'], 3)
         r['inv_alert'] = r['inv'] < 60
         r['inv_watch'] = 60 <= r['inv'] < 65
-    assert len(rows) == 31, f'12月应有31天，实际{len(rows)}'
-    log('解析 12 月 sheet：', len(rows), '天；期初', carry, 't')
-    return rows, carry
+    assert len(rows) == days_in_month, f'{YEAR}年{MONTH}月应有{days_in_month}天，实际{len(rows)}'
+    log(f'解析 {YEAR}年{MONTH}月 sheet：{len(rows)} 天；期初 {carry} t')
+    return rows, carry, {'year': YEAR, 'month': MONTH, 'title': title,
+                         'days_in_month': days_in_month, 'carry_note': carry_note,
+                         'inv_col': inv_col}
 
 # ---------------- 3. 天气 ----------------
 def desc_code(c):
@@ -290,10 +340,10 @@ def fetch_weather(rows=None):
                 if weather_on(c, dt)['snow'] > 0 or weather_on(c, dt)['rain'] >= 1
                 or weather_on(c, dt)['desc'] in ('雨', '雪', '雷暴')]
 
-    # 从 rows 里建「月.日 -> 该日是否预警/天气备注」映射（rows 由 12 月 sheet 解析而来）
+    # 从 rows 里建「月.日 -> 该日是否预警/天气备注」映射（无前导零，如 1.17）
     day_flag = {}
     for r in (rows or []):
-        d = r.get('date', '')                    # 形如 12.17
+        d = r.get('date', '')
         if not d: continue
         alert = bool(r.get('inv_alert')) or r.get('inv', 999) < 60
         note_wx = ('雪' in r.get('note', '')) or ('雨' in r.get('note', ''))
@@ -302,7 +352,7 @@ def fetch_weather(rows=None):
 
     key_weather = {}
     for dt in dates:                              # 只遍历实时预报窗口（从今天起）
-        md = dt[5:].replace('-', '.')             # 2026-12-17 -> 12.17
+        md = f'{int(dt[5:7])}.{int(dt[8:10])}'    # 2027-01-17 -> 1.17
         evs = wx_events(dt)
         flag = day_flag.get(md)
         if evs or flag:                           # 有雨雪，或是预警日/天气备注日
@@ -311,7 +361,7 @@ def fetch_weather(rows=None):
     return route_days, key_weather, dates[:16], fetch_date
 
 # ---------------- 3.5 发货追踪（客户→目的地→到达日） ----------------
-def build_shipments(rows, route_days, weather_dates, today):
+def build_shipments(rows, route_days, weather_dates, today, year=None, month=None):
     """按客户映射拆分发货行，结合 ETA 算到达日，并用实时沿线天气标注延误风险。
     口径（用户确认）：到达日 = 发运日 + 目的地ETA天数；天气恶劣只标“可能延误”，不改天数。
     数量口径：每个客户默认 DEFAULT_QTY(30t)，表内 C 列只是总数；备注里「客户名+数值+单位」
@@ -323,7 +373,9 @@ def build_shipments(rows, route_days, weather_dates, today):
     for dest, arr in route_days.items():
         dest_weather[dest] = {a['date']: a['level'] for a in arr}
 
-    today_dt = datetime(2026, 12, today)
+    year = year or YEAR
+    month = month or MONTH
+    today_dt = datetime(year, month, today)
 
     def risk_between(dest, ship_dt, arrive_dt):
         """发运日到到达日之间（含首尾）沿线的最高雨雪风险"""
@@ -358,7 +410,7 @@ def build_shipments(rows, route_days, weather_dates, today):
         # 客户列表 = 原客户 + 备注里额外出现的客户（如王泽不在 B 列）
         all_clients = [c for c in clients if c] + [n for n in special if n not in clients]
         multi = len(all_clients) > 1
-        ship_dt = datetime(2026, 12, day)
+        ship_dt = datetime(year, month, day)
         for c in all_clients or ['']:
             my_qty = qty_map.get(c, qty)
             dest = CUST_DEST.get(c)
@@ -370,7 +422,7 @@ def build_shipments(rows, route_days, weather_dates, today):
                     'day': day, 'date': r['date'], 'client': c, 'dest': dest,
                     'qty': my_qty, 'eta_days': eta_days,
                     'eta_label': ETA[dest]['days'], 'elapsed': ETA[dest]['elapsed'],
-                    'arrive_day': arrive_dt.day, 'arrive_date': f'12.{arrive_dt.day}',
+                    'arrive_day': arrive_dt.day, 'arrive_date': f'{arrive_dt.month}.{arrive_dt.day}',
                     'risk': risk, 'multi': multi, 'note': note,
                     'special': c in special, 'abnormal': risk in ('mid', 'high'),
                 })
@@ -389,18 +441,20 @@ def build_shipments(rows, route_days, weather_dates, today):
     return ships
 
 # ---------------- 4. 图表 SVG ----------------
-def build_chart(rows, today=None):
+def build_chart(rows, today=None, month=None):
     """生成库存趋势 SVG。today（当月日号）传入后，会在曲线上标出“今天”位置：
     未来区间淡底、曲线过去实线/未来虚线、今天竖线与标签、今天数据点加环、今天刻度加粗。"""
     inv = [r['inv'] for r in rows]
+    month = month or MONTH
+    n_days = max(1, len(rows) - 1)
     Wd, Hd = 1000, 330
     L, R, T, B = 56, 18, 18, 42
     xmax = 170
-    sx = lambda i: L + i * (Wd - L - R) / 30
+    sx = lambda i: L + i * (Wd - L - R) / n_days
     sy = lambda v: T + (xmax - v) * (Hd - T - B) / xmax
     ti = None
     try:
-        if today is not None and 1 <= int(today) <= 31:
+        if today is not None and 1 <= int(today) <= len(rows):
             ti = int(today) - 1
     except (ValueError, TypeError):
         ti = None
@@ -428,17 +482,17 @@ def build_chart(rows, today=None):
         p.append(f'<polyline points="{pts}" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-linejoin="round"/>')
     for i, v in enumerate(inv):
         cls = 'dot-red' if v < 60 else ('dot-amber' if v < 65 else 'dot-blue')
-        tip = f'12.{rows[i]["day"]} 预计库存 {v:.2f} 吨' + (' · 低库存预警' if v < 60 else (' · 临界' if v < 65 else ''))
+        tip = f'{month}.{rows[i]["day"]} 预计库存 {v:.2f} 吨' + (' · 低库存预警' if v < 60 else (' · 临界' if v < 65 else ''))
         p.append(f'<circle cx="{sx(i):.1f}" cy="{sy(v):.1f}" r="{5 if cls!="dot-blue" else 3}" class="{cls}"><title>{tip}</title></circle>')
         if i == ti:
-            p.append(f'<circle cx="{sx(i):.1f}" cy="{sy(v):.1f}" r="9" fill="none" stroke="#2563eb" stroke-width="2" opacity="0.45"><title>今天 12.{today}</title></circle>')
+            p.append(f'<circle cx="{sx(i):.1f}" cy="{sy(v):.1f}" r="9" fill="none" stroke="#2563eb" stroke-width="2" opacity="0.45"><title>今天 {month}.{today}</title></circle>')
         if rows[i]['day'] % 3 == 0 or rows[i]['day'] == 1 or i == ti:
             day_style = ' style="font-weight:700;fill:#2563eb"' if i == ti else ''
             p.append(f'<text x="{sx(i):.1f}" y="{Hd-14}" text-anchor="middle" class="ax"{day_style}>{rows[i]["day"]}</text>')
     # “今天”竖线与顶部标签（置于最上层，最醒目）
     if tx is not None:
         p.append(f'<line x1="{tx:.1f}" y1="{T}" x2="{tx:.1f}" y2="{Hd-B}" stroke="#2563eb" stroke-width="2" stroke-dasharray="5 4"/>')
-        label = '今天 12.' + str(today)
+        label = f'今天 {month}.{today}'
         tw = 68
         lx = max(tw / 2 + 2, min(Wd - tw / 2 - 2, tx))
         p.append(f'<rect x="{lx-tw/2:.1f}" y="2" width="{tw}" height="15" rx="7" fill="#2563eb"/>')
@@ -446,16 +500,38 @@ def build_chart(rows, today=None):
     return ''.join(p)
 
 # ---------------- 5. 渲染 ----------------
-def render(template, data, chart):
+def localize_template(template, meta):
+    """把模板里的示例文案（2026年12月）替换为当前表对应的年份/月份。"""
+    y, m, pm, dim = meta['year'], meta['month'], meta['prev_month'], meta['days_in_month']
+    reps = [
+        ('2026年12月', f'{y}年{m}月'),
+        ('2026 年 12 月', f'{y} 年 {m} 月'),
+        ('2026发货计划表.xlsx', f'{y}发货计划表.xlsx'),
+        ('12月', f'{m}月'),
+        ('12.01 – 12.31', f'{m:02d}.01 – {m:02d}.{dim:02d}'),
+        ('11月结转', f'{pm}月结转'),
+        ('11 月结转', f'{pm} 月结转'),
+        ('12.1 当日库存', f'{m}.1 当日库存'),
+        ("const dstr = '12.'+r.day;", 'const dstr = meta.month + "." + r.day;'),
+        ('2026', str(y)),
+    ]
+    for a, b in reps:
+        template = template.replace(a, b)
+    return template
+
+def render(template, data, chart, meta=None):
     reread = os.environ.get('REREAD_TAG') or now_str()
     data = dict(data)
+    meta = dict(meta or {})
     try:
         snap_day = int(os.environ.get('SNAPSHOT_DAY') or datetime.now(WK_BJ).day)
     except ValueError:
-        snap_day = 12
-    snap_day = max(1, min(31, snap_day))
-    data['meta'] = {'reread': reread, 'weather_date': data.pop('_weather_date'),
-                    'carry_open': data.pop('_carry'), 'today': snap_day}
+        snap_day = 1
+    snap_day = max(1, min(meta.get('days_in_month', 31), snap_day))
+    meta.update({'reread': reread, 'weather_date': data.pop('_weather_date'),
+                 'carry_open': data.pop('_carry'), 'today': snap_day})
+    data['meta'] = meta
+    template = localize_template(template, meta)
     out = template.replace('__DATA__', json.dumps(data, ensure_ascii=False)).replace('__CHART__', chart)
     return out
 
@@ -467,28 +543,34 @@ def main():
     template = open(tpl_path, encoding='utf-8').read()
 
     xlsx = download_xlsx()
-    rows, carry = parse_sheet12(xlsx)
+    rows, carry, sheet_meta = parse_sheet(xlsx)
     route_days, key_weather, weather_dates, fetch_date = fetch_weather(rows)
     # 与 render 同逻辑确定今日快照日号（未设 SNAPSHOT_DAY 时取北京时间当天）
     try:
         today = int(os.environ.get('SNAPSHOT_DAY') or datetime.now(WK_BJ).day)
     except ValueError:
-        today = 12
-    today = max(1, min(31, today))
-    shipments = build_shipments(rows, route_days, weather_dates, today)
+        today = 1
+    today = max(1, min(sheet_meta['days_in_month'], today))
+    shipments = build_shipments(rows, route_days, weather_dates, today,
+                                sheet_meta['year'], sheet_meta['month'])
 
+    carry_note = sheet_meta.get('carry_note') or ''
+    cm = re.search(r'(\d+(?:\.\d+)?)\s*吨', carry_note)
+    prior_text = (f'{carry_note}（上月结余行，不归属{sheet_meta["month"]}月具体日期）'
+                  if carry_note else f'上月结余行（不归属{sheet_meta["month"]}月具体日期）')
     data = {
         'rows': rows, 'routes': ROUTES, 'route_days': route_days,
         'key_weather': key_weather, 'weather_dates': weather_dates, 'eta': ETA,
         'cust_dest': CUST_DEST, 'shipments': shipments,
-        'occupancy': {'prior_carry': 30,
-                      'prior_text': '30吨立威带字标签-3号库（上月结余行，不归属12月具体日期）'},
+        'occupancy': {'prior_carry': float(cm.group(1)) if cm else 30,
+                      'prior_text': prior_text},
         '_carry': carry, '_weather_date': fetch_date,
     }
-    chart = build_chart(rows, today)
-    out = render(template, data, chart)
+    chart = build_chart(rows, today, sheet_meta['month'])
+    sheet_meta['prev_month'] = sheet_meta['month'] - 1 or 12
+    out = render(template, data, chart, sheet_meta)
 
-    out_name = os.environ.get('OUT_NAME') or '12月发货库存与线路天气看板.html'
+    out_name = os.environ.get('OUT_NAME') or f'{sheet_meta["month"]}月发货库存与线路天气看板.html'
     out_path = os.path.join(here, out_name)
     open(out_path, 'w', encoding='utf-8').write(out)
     log('已生成:', out_path, len(out), 'bytes')
