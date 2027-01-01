@@ -1,25 +1,18 @@
-name: 自动同步发货计划表
+name: 手动同步 2027 发货计划表
 
-# 每天北京时间 07:40 / 12:40 / 17:40 把 OneDrive 在线表格
-# 经 Cloudflare 中转拉取到本仓库，供看板脚本从 GitHub raw 直连下载。
-#
-# 触发方式（双保险，任一触发即可）：
-#  1) GitHub 内置 schedule —— 官方承认高峰期会延迟/漏触发，仅作兜底
-#  2) cron-job.org 外部 POST repository_dispatch —— 主触发，稳定可靠
-#     event_type = sync-xlsx
-#  3) Actions 页面手动 Run workflow
+# 2027 年起：仓库内 2027.xlsx 为看板数据源。
+# 原 od-relay Worker 仍绑定 2026 表，定时同步会覆盖为旧数据，故已停用定时触发，
+# 仅保留手动触发（workflow_dispatch）。需要更新表格时：
+#   方式 A（推荐）：在 GitHub 网页直接上传新的 2027.xlsx（覆盖原文件）；
+#   方式 B：若已把 Cloudflare Worker od-relay 的 SHARE_URL / DOWNLOAD_URL 改为 2027 链接，
+#           再把下面的 URL 改为 Worker 地址并恢复 schedule 触发。
+# 看板生成 workflow（sync-dashboard.yml）每天 3 次从本表 + Open-Meteo 实时天气重新生成页面。
 on:
-  schedule:
-    # UTC 23:40 / 04:40 / 09:40 = 北京 07:40 / 12:40 / 17:40
-    - cron: '40 23,4,9 * * *'
-  repository_dispatch:
-    types: [sync-xlsx]
   workflow_dispatch:
 
 permissions:
   contents: write
 
-# 防止外部触发与内置触发重叠运行
 concurrency:
   group: sync-xlsx
   cancel-in-progress: false
@@ -31,28 +24,28 @@ jobs:
       - name: 检出仓库
         uses: actions/checkout@v4
 
-      - name: 下载最新表格
+      - name: 下载最新表格（如可访问 OneDrive）
         run: |
           set -e
-          URL="https://od-relay.666czyk.workers.dev/?refresh=1"
+          URL="https://1drv.ms/x/c/1601d787f719f91b/IQAPncL0V44gQqvE08OQDT2PARr_xWyfGAmATAU_MI-ha-0?download=1"
           echo "下载源: $URL"
-          curl -fSL --retry 3 --retry-delay 5 -o "2026发货计划表.xlsx" "$URL"
-          echo "下载完成，校验文件头:"
-          head -c 4 "2026发货计划表.xlsx" | od -An -c
-          # xlsx 是 zip，必须以 PK 开头
-          if [ "$(head -c 2 '2026发货计划表.xlsx')" != "PK" ]; then
-            echo "错误：下载内容不是 xlsx"; exit 1
+          if curl -fSL --retry 2 --retry-delay 5 --max-time 90 -o "/tmp/2027_new.xlsx" "$URL" \
+             && [ "$(head -c 2 '/tmp/2027_new.xlsx')" = "PK" ]; then
+            cp "/tmp/2027_new.xlsx" "2027.xlsx"
+            echo "下载成功，已更新 2027.xlsx"
+          else
+            echo "OneDrive 未允许匿名下载；保留仓库内现有 2027.xlsx（不覆盖为 2026 表）"
           fi
-          ls -la "2026发货计划表.xlsx"
+          ls -la "2027.xlsx"
 
       - name: 提交到仓库
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add "2026发货计划表.xlsx"
+          git add "2027.xlsx"
           if git diff --cached --quiet; then
             echo "表格无变化，跳过提交"
           else
-            git commit -m "chore: 自动同步发货计划表 $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git commit -m "chore: 同步 2027发货计划表 $(date -u +'%Y-%m-%d %H:%M UTC')"
             git push
           fi
