@@ -30,10 +30,11 @@ MONTH = int(os.environ.get('SHEET_MONTH') or _now_bj.month)
 SHEET_NAME = os.environ.get('SHEET_NAME') or f'{MONTH}月'
 
 # ---------------- 静态配置 ----------------
+# 2027 发货计划表 OneDrive 分享链接与文件 UniqueId
 SHARE_URL = os.environ.get('ONEDRIVE_SHARE_URL') or 'https://1drv.ms/x/c/1601d787f719f91b/IQAPncL0V44gQqvE08OQDT2PARr_xWyfGAmATAU_MI-ha-0'
 DOWNLOAD_URL = (os.environ.get('ONEDRIVE_DOWNLOAD_URL') or
                 'https://onedrive.live.com/personal/1601d787f719f91b/_layouts/15/download.aspx'
-                '?UniqueId=fb371c7f-d55c-4c65-bed5-3367b8212eda&Translate=false')
+                '?UniqueId=f4c29d0f-8e57-4220-abc4-d3c3900d3d8f&Translate=false')
 UA = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36')
 
@@ -125,7 +126,15 @@ def download_xlsx():
                 except Exception as e:
                     log('分享页访问异常（继续尝试直链）:', e)
                 log('下载 xlsx…')
-                data = http_get(opener, DOWNLOAD_URL, timeout=120)
+                # 已登录会话下 ?download=1 可直接拿到 27 年表；否则再试 download.aspx 直链
+                data = b''
+                for dl_url in (SHARE_URL + '?download=1', DOWNLOAD_URL):
+                    try:
+                        data = http_get(opener, dl_url, timeout=120)
+                        if data.startswith(b'PK'):
+                            break
+                    except Exception as e:
+                        log('直连尝试失败:', dl_url[:90], str(e)[:120])
                 if not data.startswith(b'PK'):
                     log('直链返回非 xlsx，重试分享会话…')
                     cj2 = http.cookiejar.CookieJar()
